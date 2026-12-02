@@ -60,6 +60,49 @@ void main() {
       await reloaded.cycle();
       expect(reloaded.themeMode, ThemeMode.system);
     });
+
+    test('Altimeter QNH calibration fixes high-pressure negative altitude offset', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      // Reproduces S25 Ultra reading ~1022 hPa on a high-pressure day at 35 m elevation.
+      final rawAltitude = AltimeterController.pressureToAltitude(
+        1022.0,
+        AltimeterController.standardSeaLevelHpa,
+      );
+      expect(rawAltitude, closeTo(-72.5, 0.5));
+
+      final qnh = AltimeterController.seaLevelFromKnownAltitude(1022.0, 35.0);
+      expect(qnh, closeTo(1026.25, 0.1));
+      expect(
+        AltimeterController.pressureToAltitude(1022.0, qnh),
+        closeTo(35.0, 0.05),
+      );
+
+      final controller = AltimeterController(
+        autoStart: false,
+        initialReading: AltimeterReading(
+          altitudeM: rawAltitude,
+          pressureHpa: 1022.0,
+          gpsAltitudeM: 35.0,
+          gpsIsMsl: true,
+          seaLevelPressureHpa: AltimeterController.standardSeaLevelHpa,
+          deltaLastMinuteM: 0.0,
+          history: const <AltitudeSample>[
+            AltitudeSample(timestampMs: 0, altitudeM: -72.5, pressureHpa: 1022.0),
+            AltitudeSample(timestampMs: 60000, altitudeM: -72.5, pressureHpa: 1022.0),
+          ],
+          source: AltimeterSource.hardwareBarometer,
+          calibrationSource: CalibrationSource.standard,
+          hardwareSensorName: 'Barometer',
+          isCalibrating: false,
+        ),
+      );
+      addTearDown(controller.dispose);
+
+      await controller.calibrateWithKnownAltitude(35.0);
+      expect(controller.reading.value.altitudeM, closeTo(35.0, 0.1));
+      expect(controller.reading.value.isCalibrated, isTrue);
+      expect(controller.reading.value.deltaLastMinuteM, closeTo(0.0, 0.1));
+    });
   });
 
   group('Layout & accessibility verification matrix', () {

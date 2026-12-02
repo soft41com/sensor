@@ -1,10 +1,16 @@
 package com.sensorkit.sensor_app
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.location.Location
+import android.location.altitude.AltitudeConverter
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.app.ActivityCompat
@@ -20,6 +26,7 @@ import kotlin.math.sqrt
 class MainActivity : FlutterActivity() {
     private val methodChannelName = "com.sensorkit.sensor_app/decibel_control"
     private val eventChannelName = "com.sensorkit.sensor_app/decibel_stream"
+    private val altimeterChannelName = "com.sensorkit.sensor_app/altimeter"
     private val permissionRequestCode = 1001
 
     private var pendingPermissionResult: MethodChannel.Result? = null
@@ -29,6 +36,62 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, altimeterChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getHardwareInfo" -> {
+                        val sensorManager =
+                            getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+                        val pressureSensor =
+                            sensorManager?.getDefaultSensor(Sensor.TYPE_PRESSURE)
+                        val info = hashMapOf<String, Any?>(
+                            "hasBarometer" to (pressureSensor != null),
+                            "sensorName" to (pressureSensor?.name ?: ""),
+                            "sensorVendor" to (pressureSensor?.vendor ?: ""),
+                            "supportsMslConverter" to
+                                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE),
+                        )
+                        result.success(info)
+                    }
+                    "convertToMsl" -> {
+                        val lat = call.argument<Double>("latitude")
+                        val lon = call.argument<Double>("longitude")
+                        val alt = call.argument<Double>("altitude")
+                        if (lat == null || lon == null || alt == null) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        val mainHandler = Handler(Looper.getMainLooper())
+                        thread(start = true, isDaemon = true) {
+                            val mslAltitude: Double? = try {
+                                val location = Location("gps").apply {
+                                    latitude = lat
+                                    longitude = lon
+                                    altitude = alt
+                                }
+                                val converter = AltitudeConverter()
+                                converter.addMslAltitudeToLocation(applicationContext, location)
+                                if (location.hasMslAltitude()) {
+                                    location.mslAltitudeMeters
+                                } else {
+                                    null
+                                }
+                            } catch (_: Exception) {
+                                null
+                            }
+                            mainHandler.post {
+                                result.success(mslAltitude)
+                            }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, methodChannelName)
             .setMethodCallHandler { call, result ->

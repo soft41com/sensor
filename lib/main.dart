@@ -140,6 +140,9 @@ class _SensorHomeShellState extends State<SensorHomeShell> {
   void _onSelectTab(int index) {
     if (index == _selectedIndex) return;
     setState(() => _selectedIndex = index);
+    if (index == 2) {
+      widget.sensors.altimeter.ensureInitialCalibration();
+    }
   }
 
   @override
